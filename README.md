@@ -64,12 +64,13 @@ Chacun vient d'une mesure faite pendant le développement.
 | 53 s au premier message (2 appels LLM, JSON verbeux) | Prompt court, JSON sans clés vides, un seul appel LLM par message ; le modèle reste en mémoire (`keep_alive`). |
 | Une tâche importante mais lointaine volait la place d'une tâche plus proche | L'ordonnanceur essaie **deux ordres** (par score de priorité, puis par échéance) et garde celui qui laisse le moins de travail non placé. Une surcharge signalée est donc réelle. |
 | Un TP « normal » recevait l'importance 3 (le LLM recopie l'exemple du prompt) | L'importance est **déduite du texte de l'utilisateur** (`importance.py`) : « priorité haute », « important », « pas urgent », DS ou examen… dans la phrase de la tâche concernée. Le LLM n'est qu'un repli. |
+| Tout le travail d'une tâche était placé le premier jour (4 h le vendredi pour un rendu le lundi) | Le travail est **réparti sur les jours disponibles** avant l'échéance ; le jour de l'échéance reste une marge. Si cela crée une surcharge que le remplissage compact évite, c'est le planning compact qui est retenu. |
 | Alertes de surcharge perdues au rafraîchissement de la page | Elles sont stockées dans SQLite avec le planning. |
 
 ### L'ordonnanceur (`scheduler.py`, sans LLM)
 
 1. **Score de priorité** = importance (1 à 3) + urgence (`4 / (1 + jours restants)`, 0 sans échéance).
-2. Chaque tâche est **découpée en sessions de 30 à 90 min** (jamais de reste inférieur à 30 min) et placée dans les premiers créneaux libres **avant son échéance**.
+2. Chaque tâche est **découpée en sessions de 30 à 90 min** (jamais de reste inférieur à 30 min) et **répartie sur les jours disponibles avant son échéance** (le jour de l'échéance sert de marge). Si la répartition ne suffit pas, les créneaux libres sont remplis directement.
 3. Contraintes : heures de travail et durée max par jour configurables (dans le chat), pause déjeuner, 10 min de pause entre deux sessions, rien dans le passé.
 4. Si une tâche ne rentre pas : « **impossible de tout finir avant le … : il manque X h** » + les tâches qu'on pourrait décaler, avec le temps libéré.
 
@@ -78,7 +79,7 @@ Chacun vient d'une mesure faite pendant le développement.
 1. **Squelette et graphe en ligne de commande** : état, SQLite, ordonnanceur, `understand → add_tasks → plan → respond`, démo avec faux LLM.
 2. **Correction après essais réels** : résolution des dates en code, réponse déterministe, prompt compact (voir tableau ci-dessus).
 3. **Interface et replanification** : Streamlit, nœuds `complete` / `postpone` / `preferences`, export `.ics`, scénario d'exemple, stratégie « échéance d'abord ».
-4. **Tests et documentation** : 210 tests pytest avec faux LLM, benchmark, ce README.
+4. **Tests et documentation** : 213 tests pytest avec faux LLM, benchmark, ce README.
 
 ## 4. Installation et exécution (Windows 11, PowerShell, Python 3.13)
 
@@ -121,11 +122,11 @@ Changer de modèle : `OLLAMA_MODEL=qwen2.5:1.5b` dans `.env`. Les données sont 
 
 ### Tests
 
-`python -m pytest` → **210 tests passent** en moins d'une seconde, sans Ollama.
+`python -m pytest` → **213 tests passent** en moins d'une seconde, sans Ollama.
 
 | Fichier | Tests | Ce qui est vérifié |
 |---|---|---|
-| `test_scheduler.py` | 131 | sessions de 30 à 90 min sur 114 durées, pas de chevauchement, rien dans le passé, heures de travail et pause déjeuner, max par jour, échéances respectées, temps conservé (placé + manquant = demandé), surcharge et heures manquantes, ordre « échéance d'abord » |
+| `test_scheduler.py` | 134 | sessions de 30 à 90 min sur 114 durées, pas de chevauchement, rien dans le passé, heures de travail et pause déjeuner, max par jour, échéances respectées, temps conservé (placé + manquant = demandé), surcharge et heures manquantes, ordre « échéance d'abord » |
 | `test_dates.py` | 22 | « vendredi », « demain », « 22 décembre », « dans 3 jours », « semaine prochaine »… |
 | `test_state.py` | 10 | JSON tolérant (valeurs `"null"`, importance 5…), date passée refusée, sorties invalides |
 | `test_importance.py` | 17 | importance déduite du texte (« priorité haute », « pas urgent », DS), mots communs entre deux tâches |
@@ -171,11 +172,11 @@ Le calcul du planning est négligeable : **le temps de réponse est dominé par 
 | | |
 |---|---|
 | ![Interface](docs/screenshots/01-interface.png) | ![Planning](docs/screenshots/02-planning.png) |
-| *Interface : chat, tâches, planning* | *Planning par jour (scénario d'exemple)* |
+| *Interface : indicateurs, discussion, planning* | *Planning réparti sur plusieurs jours avant l'échéance* |
 | ![Chat](docs/screenshots/03-chat.png) | ![Surcharge](docs/screenshots/04-surcharge.png) |
-| *Conversation avec l'assistant* | *Alerte de surcharge et tâches à décaler* |
+| *Conversation : ajout, tâche terminée, affichage du planning* | *Scénario d'exemple : alerte de surcharge et tâches à décaler* |
 | ![Export](docs/screenshots/05-export-ics.png) | |
-| *Planning exporté (.ics) dans un agenda* | |
+| *Planning exporté (.ics) ouvert dans Outlook* | |
 
 ## 7. Limites et pistes d'amélioration
 
@@ -214,7 +215,7 @@ assistant-personnel/
 │   ├── ics.py                  export iCalendar
 │   ├── prompts.py              prompts en français
 │   └── fake_llm.py             faux LLM (démo et tests)
-├── tests/                      210 tests pytest
+├── tests/                      213 tests pytest
 ├── scripts/benchmark.py        mesures et mise à jour du README
 ├── data/sample/scenario.json   semestre d'examens et de rendus
 ├── docs/screenshots/           captures d'écran

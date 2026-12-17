@@ -4,7 +4,7 @@ from datetime import date, datetime, time
 
 import pytest
 
-from assistant.scheduler import (MAX_SESSION, MIN_SESSION, Prefs, Task, build_plan,
+from assistant.scheduler import (MAX_SESSION, MIN_SESSION, Prefs, Task, _schedule, build_plan,
                                  choose_chunk, priority_score)
 
 NOW = datetime(2026, 12, 16, 10, 0)            # mercredi
@@ -115,7 +115,7 @@ def test_custom_hours_and_daily_max():
     for s in result.sessions:
         assert s.start.time() >= time(14, 0) and s.end.time() <= time(18, 0)
         per_day[s.start.date()] += s.minutes
-    assert max(per_day.values()) == 120 and len(per_day) == 3
+    assert max(per_day.values()) <= 120 and sum(per_day.values()) == 300
 
 
 # ------------------------------------------------------------------ surcharge
@@ -154,3 +154,34 @@ def test_postponement_suggestions_point_to_other_tasks():
 def test_no_tasks_gives_empty_plan():
     result = build_plan([], Prefs(), NOW)
     assert result.sessions == [] and result.shortages == []
+
+
+# ------------------------------------------------------------------ répartition du travail
+def test_work_is_spread_over_the_days_before_the_deadline():
+    """Jeudi soir, rapport de 4 h pour lundi : vendredi, samedi et dimanche, lundi reste une marge."""
+    now = datetime(2026, 12, 17, 20, 0)
+    result = build_plan([Task(1, "Rapport", D(21), 4, 3)], Prefs(), now)
+    days = defaultdict(int)
+    for s in result.sessions:
+        days[s.start.date()] += s.minutes
+    assert result.shortages == []
+    assert dict(days) == {D(18): 90, D(19): 90, D(20): 60}
+
+
+def test_deadline_day_is_used_when_spreading_is_not_enough():
+    result = build_plan([Task(1, "Gros rapport", D(17), 12, 3)], Prefs(), NOW)    # mercredi 10h -> jeudi
+    assert result.shortages == []
+    assert {s.start.date() for s in result.sessions} == {D(16), D(17)}
+    assert total_placed(result)[1] == 12 * 60
+
+
+def test_spreading_never_creates_a_false_overload():
+    tasks = [Task(1, "Gros rapport", D(17), 14, 3), Task(2, "Lecture", None, 3, 1),
+             Task(3, "Projet", D(30), 4, 2), Task(4, "Exam", D(17), 1, 3)]
+    chosen = build_plan(tasks, Prefs(), NOW)
+    today = NOW.date()
+    compact = min(
+        sum(sh.missing_h for sh in _schedule(sorted(tasks, key=key), Prefs(), NOW, spread=False).shortages)
+        for key in (lambda t: (-priority_score(t, today), t.due or date.max, t.id),
+                    lambda t: (t.due or date.max, -priority_score(t, today), t.id)))
+    assert sum(sh.missing_h for sh in chosen.shortages) <= compact
