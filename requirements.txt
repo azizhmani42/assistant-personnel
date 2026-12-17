@@ -1,0 +1,9 @@
+# Dépendances du projet (CLI + Streamlit + tests)
+langgraph>=0.2.50
+langchain-core>=0.3
+langchain-ollama>=0.2
+pydantic>=2.9
+python-dotenv>=1.0
+streamlit>=1.40
+pytest>=8
+icalendar>=5

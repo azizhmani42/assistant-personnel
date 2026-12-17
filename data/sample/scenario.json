@@ -1,0 +1,17 @@
+{
+  "description": "Fin de semestre : examens (DS), rendus de rapports et projets. Les échéances sont relatives à aujourd'hui (due_in_days), avec un pic de charge dans les 3 prochains jours.",
+  "preferences": {"max_hours_per_day": 6},
+  "tasks": [
+    {"title": "Inscription projet de fin d'études", "due_in_days": 1, "duration_h": 0.5, "importance": 2},
+    {"title": "Rapport cloud computing",            "due_in_days": 2, "duration_h": 4,   "importance": 3},
+    {"title": "Projet Data Analysis",               "due_in_days": 3, "duration_h": 16,  "importance": 3},
+    {"title": "Préparation soutenance",             "due_in_days": 3, "duration_h": 6,   "importance": 2},
+    {"title": "TP réseaux",                         "due_in_days": 4, "duration_h": 2,   "importance": 2},
+    {"title": "Réviser IoT (DS)",                   "due_in_days": 6, "duration_h": 6,   "importance": 3},
+    {"title": "Réviser cloud (DS)",                 "due_in_days": 9, "duration_h": 5,   "importance": 3},
+    {"title": "Réviser statistiques (DS)",          "due_in_days": 13, "duration_h": 5,  "importance": 3},
+    {"title": "Exposé machine learning",            "due_in_days": 11, "duration_h": 3,  "importance": 2},
+    {"title": "Rapport de stage",                   "due_in_days": 18, "duration_h": 6,  "importance": 2},
+    {"title": "Lecture d'articles de recherche",    "due_in_days": 14, "duration_h": 3,  "importance": 1}
+  ]
+}
