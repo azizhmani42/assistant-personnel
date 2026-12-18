@@ -19,27 +19,71 @@ Projet individuel d'IA avancée — ENSTAB, Digitalisation & Data Analysis — *
 
 ## 2. Architecture
 
+![Architecture du graphe LangGraph](docs/architecture.png)
+
+*Le LLM n'intervient qu'à deux endroits : `understand_node` (comprendre la phrase) et, pour une simple conversation, `respond_node`. Tous les autres nœuds sont du code Python déterministe. Si le modèle est injoignable, si une tâche est introuvable ou ambiguë, ou si une valeur est invalide, le graphe passe directement à `respond_node` avec un message d'explication.*
+
+**Principe.** Un message de l'utilisateur entre dans le graphe par `understand_node`, traverse un seul chemin choisi selon son intention, puis ressort de `respond_node`. Le modèle de langage (en bleu) ne fait qu'une chose : transformer la phrase en données structurées. Tout le reste est du code Python déterministe (en blanc) : accès à la base, calcul du planning, rédaction de la réponse. Le graphe n'a pas de mémoire propre : l'état (`State`) est recréé à chaque message, et la mémoire entre deux messages est la base **SQLite** (`data/assistant.db` : tâches, planning, alertes, préférences).
+
+**Les nœuds**
+
+| Nœud | LLM ? | Rôle |
+|---|---|---|
+| `understand_node` | **Oui** (1 appel) | Reçoit la phrase et la date du jour, produit un JSON (intention + tâches). Le code valide ce JSON avec Pydantic, convertit « vendredi » ou « 22 décembre » en vraie date (`dates.py`) et refuse une date passée. Si le JSON est invalide, un seul nouvel essai est fait en indiquant l'erreur au modèle. |
+| `add_tasks_node` | Non | Enregistre les tâches dans SQLite (une tâche du même titre est mise à jour, pas dupliquée). Durée par défaut : 1 h. L'importance est déduite de la phrase (« priorité haute », « pas urgent », DS…) par `importance.py`. |
+| `complete_node` | Non | Retrouve la tâche visée malgré les accents, la casse ou les mots manquants, et la marque comme faite. |
+| `postpone_node` | Non | Retrouve la tâche et change son échéance. |
+| `preferences_node` | Non | Enregistre les heures de travail et la durée maximale par jour. |
+| `plan_node` | Non | Appelle l'ordonnanceur (`scheduler.py`) : score de priorité, sessions de 30 à 90 min réparties avant l'échéance, détection de surcharge. Enregistre le planning et les alertes. |
+| `show_node` | Non | Lit la base : tâches, planning, alertes, préférences. |
+| `respond_node` | Seulement pour `chat` | Construit la réponse en français à partir des résultats réels des outils. Le LLM ne rédige que la conversation libre (ou si `LLM_REPLY=1`). |
+
+**Les arêtes.** Après `understand_node`, une arête conditionnelle (`route_after_understand`) choisit le nœud selon l'intention. Après un ajout, un « terminé », un report ou un changement de préférences, le graphe enchaîne sur `plan_node` pour **replanifier automatiquement** ; une seconde arête conditionnelle (`route_after_edit`) saute cette étape si l'action a échoué. Enfin `plan_node`, `show_node` et les cas particuliers aboutissent à `respond_node`, puis le graphe se termine.
+
+**Exemple pas à pas.** Message : « J'ai un rapport à rendre lundi (priorité haute, 4 h) » (un vendredi).
+
+1. `understand_node` : le LLM répond `{"intent": "add_tasks", "tasks": [{"title": "Rapport", "due": "lundi", "duration_h": 4, "importance": 3}]}`. Le code convertit « lundi » en 21/12/2026 et valide la structure.
+2. L'arête conditionnelle envoie vers `add_tasks_node` : la tâche est enregistrée (importance 3, car « priorité haute » figure dans la phrase).
+3. `add_tasks_node` enchaîne sur `plan_node` : l'ordonnanceur répartit les 4 h sur vendredi (1 h 30), samedi (1 h 30) et dimanche (1 h), et garde le lundi comme marge.
+4. `respond_node` assemble la réponse à partir de ces résultats : « Tâche ajoutée : « Rapport » (lun. 21/12, 4 h, importance 3). Planning calculé : 3 sessions, 4 h au total… ». Aucun appel au LLM.
+
+**Cas particuliers** (le graphe passe directement à `respond_node` avec un message explicatif) :
+
+- modèle Ollama injoignable ou absent ;
+- JSON toujours invalide après le nouvel essai : l'assistant demande de reformuler ;
+- tâche introuvable ou ambiguë (« rapport » alors qu'il y a deux rapports) : l'assistant demande laquelle ;
+- date manquante pour un report, ou préférences invalides (fin avant le début, plus de 16 h par jour) ;
+- **surcharge** : `plan_node` ne bloque rien, il signale « il manque X h avant le … » et propose les tâches à décaler ; ces alertes sont stockées et affichées par l'interface.
+
+**Pourquoi cette architecture.** Un petit modèle local (3 milliards de paramètres, sans GPU) se trompe sur les dates, les calculs et les faits. En lui confiant seulement la compréhension de la phrase, on obtient un système rapide (un appel par message), vérifiable (213 tests qui s'exécutent sans Ollama) et dont les réponses sur les tâches et le planning sont construites à partir de résultats réels (seule la conversation libre est rédigée par le modèle).
+
+<details>
+<summary>Code Mermaid du graphe (rendu automatiquement par GitHub)</summary>
+
 ```mermaid
 flowchart TD
-    M([Message de l'utilisateur]) --> U["understand_node<br/>LLM produit un JSON validé par Pydantic<br/>1 nouvel essai si invalide"]
-    U -->|add_tasks| A["add_tasks_node<br/>enregistre dans SQLite"]
-    U -->|plan| P["plan_node<br/>ordonnanceur déterministe"]
-    U -->|show| S["show_node<br/>tâches + planning + alertes"]
+    M(["Message de l'utilisateur"]) --> U["understand_node<br/>le LLM produit un JSON<br/>validé par Pydantic"]
+    U -->|add_tasks| A["add_tasks_node"]
     U -->|complete| C["complete_node"]
     U -->|postpone| PP["postpone_node"]
     U -->|set_preferences| PR["preferences_node"]
-    U -->|chat ou erreur| R
+    U -->|plan| P["plan_node<br/>ordonnanceur"]
+    U -->|show| S["show_node"]
+    U -->|"chat ou erreur"| R["respond_node<br/>réponse construite par le code"]
     A --> P
-    C -->|ok| P
-    PP -->|ok| P
-    PR -->|ok| P
-    C -->|introuvable ou ambigu| R
-    PP -->|introuvable ou date manquante| R
-    PR -->|valeur invalide| R
-    P --> R["respond_node<br/>réponse construite par le code<br/>(LLM seulement pour chat)"]
+    C --> P
+    PP --> P
+    PR --> P
+    P --> R
     S --> R
-    R --> F([Réponse en français])
+    R --> F(["Réponse en français"])
+    classDef llm fill:#E8EEF6,stroke:#1F3A5F,stroke-width:2px,color:#1A202C
+    classDef code fill:#FFFFFF,stroke:#475569,color:#1A202C
+    class U llm
+    class A,C,PP,PR,P,S,R code
 ```
+
+</details>
 
 **State typé** (`src/assistant/state.py`) : `message`, `now`, `understanding` (modèle Pydantic), `facts` (résumé des résultats réels), `details` (texte complet), `direct_reply`, `reply`.
 
@@ -218,6 +262,6 @@ assistant-personnel/
 ├── tests/                      213 tests pytest
 ├── scripts/benchmark.py        mesures et mise à jour du README
 ├── data/sample/scenario.json   semestre d'examens et de rendus
-├── docs/screenshots/           captures d'écran
+├── docs/                       schéma d'architecture (architecture.png) et captures (screenshots/)
 ├── requirements.txt  .env.example  pytest.ini  .gitignore
 ```
